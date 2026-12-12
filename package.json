@@ -2,7 +2,7 @@
   "name": "c-tutor",
   "displayName": "C/C++代码可视化",
   "description": "在 VS Code 里逐行看 C/C++ 程序怎么跑：源码高亮、调用栈、变量/指针/数组/结构体实时可视化，自动检测数组越界、野指针、内存泄漏等问题，还能画出函数调用图",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "publisher": "local",
   "license": "MIT",
   "engines": {

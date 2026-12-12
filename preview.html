@@ -104,7 +104,6 @@
             white-space:pre-wrap; word-break:break-all; }
 
   .aidx { color:#808080; font-size:10px; margin-right:1px; }   /* 数组下标 [i] */
-  .paddr { color:#6a6a6a; font-size:10px; }                     /* 指针指向的变量地址 */
 
   /* 数组表格：下标在上、值在下 */
   .arrwrap { overflow-x:auto; max-width:100%; }
@@ -300,8 +299,7 @@ function renderVal(v, map, depth) {
     if (v.ptr && map.has(v.ptr)) {
       const target = map.get(v.ptr);
       out += '<span class="sw" style="background:' + colorOf(v.ptr) + '"></span>'
-           + '<span style="color:' + colorOf(v.ptr) + '"> → ' + esc(target)
-           + ' <span class="paddr">(0x' + Number(v.ptr).toString(16) + ')</span></span>';
+           + '<span style="color:' + colorOf(v.ptr) + '"> → ' + esc(target) + '</span>';
     } else if (v.string != null) {
       out += ' <span class="vval">"' + esc(v.string) + '"</span>';
     } else if (v.target) {

@@ -104,6 +104,7 @@
             white-space:pre-wrap; word-break:break-all; }
 
   .aidx { color:#808080; font-size:10px; margin-right:1px; }   /* 数组下标 [i] */
+  .paddr { color:#8a8a8a; font-size:11px; }                     /* 这个地址是谁的内存地址 */
 
   /* 数组表格：下标在上、值在下 */
   .arrwrap { overflow-x:auto; max-width:100%; }
@@ -299,6 +300,7 @@ function renderVal(v, map, depth) {
     if (v.ptr && map.has(v.ptr)) {
       const target = map.get(v.ptr);
       out += '<span class="sw" style="background:' + colorOf(v.ptr) + '"></span>'
+           + '<span class="paddr"> (' + esc(target) + '的内存地址)</span>'
            + '<span style="color:' + colorOf(v.ptr) + '"> → ' + esc(target) + '</span>';
     } else if (v.string != null) {
       out += ' <span class="vval">"' + esc(v.string) + '"</span>';

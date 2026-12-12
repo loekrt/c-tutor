@@ -1,0 +1,875 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'self';">
+<title>C 执行可视化</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin:0; font:13px/1.6 "Cascadia Code", Consolas, "Courier New", monospace;
+         background:#1e1e1e; color:#d4d4d4; }
+  #main { display:flex; flex-direction:column; height:calc(100vh - 46px); }
+  #wrap { display:flex; flex:1; min-height:0; }
+  #code { flex:0 0 44%; overflow:auto; padding:10px 0; border-right:1px solid #333; }
+  #side { flex:1; display:flex; flex-direction:column; min-width:0; }
+  #graph { flex:0 0 auto; max-height:38vh; overflow:auto; border-bottom:1px solid #333;
+           padding:6px 12px 6px; background:#1c1c1c; }
+  #graph h3 { margin:0 0 6px; }
+  #state { flex:1; overflow:auto; padding:10px 14px; }
+
+  /* 所有函数：每个函数一张卡，显示它最后一次执行时的局部变量 */
+  #af { flex:0 0 auto; max-height:34vh; overflow:auto; border-top:1px solid #3a3a3a;
+        padding:6px 14px 10px; background:#1b1b1b; }
+  #af h3 { margin:6px 0 8px; }
+  #af-body { display:flex; flex-wrap:wrap; gap:8px; }
+  .afcard { margin:0; min-width:210px; flex:0 0 auto; }
+  .afcard .fname { font-size:13px; font-weight:600; }
+
+  /* 内存条 */
+  #memline { flex:0 0 auto; padding:7px 12px; background:#202020; border-bottom:1px solid #333;
+             font-size:13px; color:#aaa; }
+  #memline b { color:#7ec699; font-weight:600; }
+  #memline .warn { color:#e5c07b; }
+
+  /* 函数内部流程图 */
+  #flow { position:fixed; inset:0; display:none; align-items:center; justify-content:center;
+          background:rgba(0,0,0,.55); z-index:50; }
+  #flow.on { display:flex; }
+  #flow-inner { width:min(580px,88vw); max-height:78vh; overflow:auto; background:#252526;
+                border:1px solid #3f3f3f; border-radius:8px; padding:12px 14px;
+                box-shadow:0 12px 40px rgba(0,0,0,.55); }
+  .flow-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+  .flow-title { color:#dcdcaa; font-size:14px; font-weight:600; }
+  .flow-head button { margin-left:auto; padding:0 8px; font-size:16px; line-height:22px; }
+  .fl-node { display:flex; align-items:baseline; gap:10px; padding:6px 9px; border-radius:5px;
+             background:#2a2d2e; border:1px solid #3a3a3a; cursor:pointer; }
+  .fl-node:hover { border-color:#7ec699; background:#2f3b34; }
+  .fl-ln { color:#569cd6; font-size:12px; min-width:46px; font-family:Consolas,monospace; }
+  .fl-code { flex:1; color:#ccc; font-size:12px; font-family:Consolas,monospace;
+             white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fl-cnt { color:#888; font-size:11px; }
+  .fl-arrow { text-align:center; color:#4a4a4a; font-size:11px; line-height:15px; }
+
+  /* 调用图 */
+  #g { display:block; }
+  .gnode { cursor:pointer; }
+  .gnode rect { fill:#252526; stroke:#3f3f3f; stroke-width:1; }
+  .gnode:hover rect { stroke:#7ec699; }
+  .gnode.active rect { fill:#2d4a3a; stroke:#7ec699; stroke-width:2; }
+  .gname { fill:#dcdcaa; font-size:12px; font-family:inherit; }
+  .gsub { fill:#888; font-size:10px; font-family:inherit; }
+  .gedge { stroke:#4a4a4a; stroke-width:1.2; }
+  .gedge.hot { stroke:#e06c75; stroke-width:2.2; }
+  .ln { white-space:pre; padding:0 12px; cursor:pointer; }
+  .ln:hover { background:#262626; }
+  .ln.cur { background:#264f78; color:#fff; }
+  .ln.bad { background:#4a1d1d; }
+  .num { color:#555; display:inline-block; width:2.6em; text-align:right; margin-right:12px; user-select:none; }
+  h3 { font-size:11px; color:#888; margin:14px 0 5px; letter-spacing:.6px; font-weight:600; }
+  .frame { border:1px solid #333; border-radius:4px; margin-bottom:7px; padding:5px 8px; background:#252526; }
+  .frame.top { border-color:#4a6fa5; }
+  .fname { color:#dcdcaa; }
+  .fline { color:#666; font-size:11px; margin-left:6px; }
+  .fbytes { color:#7ec699; font-size:11px; margin-left:8px; }
+  #mem { color:#888; font-size:12px; min-width:170px; }
+  #mem b { color:#7ec699; font-weight:600; }
+  .var { display:flex; gap:8px; align-items:baseline; padding:1px 0; }
+  /* 类型在左、变量名在右，像 C 声明那样写：int x */
+  .vtype { font-size:11px; min-width:8em; }
+  .ty-basic  { color:#569cd6; }   /* int / char / double … */
+  .ty-ptr    { color:#e5a06c; }   /* 带 * 的指针 */
+  .ty-arr    { color:#4ec9b0; }   /* 带 [] 的数组 */
+  .ty-struct { color:#c586c0; }   /* struct / union */
+  .ty-enum   { color:#d7ba7d; }   /* enum */
+  .ty-other  { color:#8a8a8a; }   /* 其余（typedef 别名等） */
+  .vname { color:#d4d4d4; min-width:5em; }
+  .vbytes { color:#6b6b6b; font-size:10px; min-width:3.4em; text-align:right; }  /* 变量占多少字节 */
+  .vchg { color:#a08a4a; font-size:10px; white-space:nowrap; }                  /* ← 谁把它改成现在这样 */
+  .vval { color:#ce9178; word-break:break-all; }
+  /* 程序输入 / 输出 */
+  #io { flex:0 0 auto; display:flex; gap:10px; height:130px; border-top:1px solid #3a3a3a;
+        padding:6px 10px; background:#1a1a1a; }
+  .io-col { flex:1; display:flex; flex-direction:column; min-width:0; }
+  .io-h { font-size:11px; color:#8a8a8a; margin-bottom:3px; white-space:nowrap; }
+  .io-tip { color:#5a5a5a; }
+  .io-btn { float:right; font-size:11px; padding:1px 8px; background:#2d4a3a;
+            border:1px solid #3d6b52; color:#b8e6c8; border-radius:3px; cursor:pointer; }
+  .io-btn:hover { background:#3a5f4a; }
+  #stdin { flex:1; resize:none; background:#1b1b1b; color:#d4d4d4; border:1px solid #333;
+           border-radius:3px; padding:4px 6px;
+           font:12px/1.5 "Cascadia Code", Consolas, monospace; }
+  #stdout { flex:1; margin:0; overflow:auto; background:#1b1b1b; border:1px solid #333;
+            border-radius:3px; padding:4px 6px; color:#b8e6c8;
+            font:12px/1.5 "Cascadia Code", Consolas, monospace;
+            white-space:pre-wrap; word-break:break-all; }
+
+  .aidx { color:#808080; font-size:10px; margin-right:1px; }   /* 数组下标 [i] */
+
+  /* 数组表格：下标在上、值在下 */
+  .arrwrap { overflow-x:auto; max-width:100%; }
+  table.arr2d { border-collapse:collapse; margin:1px 0; }
+  .arr2d th { color:#7a7a7a; font-size:10px; font-weight:400; text-align:center;
+              padding:0 7px 1px; white-space:nowrap; }
+  .arr2d td { color:#ce9178; text-align:center; padding:1px 7px; white-space:nowrap;
+              border-top:1px solid #333; }
+  .arr2d th.ah, .arr2d td.ah { color:#5a5a5a; }
+  .ptr { color:#c586c0; }
+  .muted { color:#666; }
+  .kids { margin-left:12px; border-left:1px dotted #3a3a3a; padding-left:8px; }
+  .sw { display:inline-block; width:8px; height:8px; border-radius:2px; margin-left:5px; vertical-align:middle; }
+  #bar { position:fixed; bottom:0; left:0; right:0; height:46px; background:#252526;
+         border-top:1px solid #333; display:flex; align-items:center; gap:10px; padding:0 14px; }
+  #slider { flex:1; accent-color:#4a6fa5; }
+  button { background:#3a3d41; color:#ddd; border:1px solid #444; border-radius:3px;
+           padding:4px 12px; cursor:pointer; font-family:inherit; }
+  button:hover { background:#4a4d51; }
+  #play { min-width:82px; background:#2d4a3a; border-color:#3d6b52; color:#b8e6c8; }
+  #play:hover { background:#3a5f4a; }
+  #play.on { background:#5a2d2d; border-color:#7a3d3d; color:#ffc9c9; }
+  #pos { color:#888; min-width:150px; text-align:right; }
+  .empty { color:#666; font-style:italic; }
+
+  /* 诊断栏 */
+  #diag { flex:0 0 auto; max-height:34vh; overflow:auto; border-bottom:1px solid #3a3a3a;
+          background:#231b1b; }
+  #diag.ok { background:#1b231b; }
+  #diag-head { display:flex; justify-content:space-between; align-items:center;
+               padding:6px 14px; cursor:pointer; user-select:none; }
+  #diag-head:hover { background:#2a2222; }
+  #diag-sum { font-size:12px; }
+  #diag-sum b { color:#f48771; }
+  #diag.collapsed #diag-body { display:none; }
+  #diag-body { padding:0 14px 10px; }
+  .fd { border-left:3px solid #f48771; padding:6px 26px 6px 10px; margin-bottom:10px; position:relative; }
+  /* 每条诊断右上角的关闭按钮 */
+  .fd-x { position:absolute; right:2px; top:3px; background:none; border:none;
+          color:#6a6a6a; font-size:16px; line-height:1; padding:0 5px; cursor:pointer; }
+  .fd-x:hover { color:#ff9c9c; }
+  .fd.warn { border-left-color:#e5c07b; }
+  .fd-h { display:flex; gap:8px; align-items:baseline; cursor:pointer; }
+  .fd-h:hover .fd-t { text-decoration:underline; }
+  .fd-h::after { content:' ▸ 展开改法'; color:#666; font-size:11px; }
+  .fd.open .fd-h::after { content:' ▾ 收起'; }
+  .fd-f { display:none; }
+  .fd.open .fd-f { display:block; }
+  .badge { font-size:10px; padding:1px 6px; border-radius:3px; background:#5a1d1d; color:#ffb4a9; }
+  .fd.warn .badge { background:#4a3a10; color:#e5c07b; }
+  .fd-t { color:#ffd7d0; font-weight:600; }
+  .fd-line { color:#888; font-size:11px; }
+  .fd-d { color:#ccc; margin:3px 0 5px; }
+  .fd-f { color:#9fb3a8; white-space:pre-wrap; font-size:12px;
+          background:#1a1f1c; border-radius:3px; padding:6px 9px; }
+  .fd-f b { color:#7ec699; font-style:normal; }
+  #here { margin:0 0 8px; padding:6px 10px; background:#4a1d1d; border-radius:4px;
+          border-left:3px solid #f48771; color:#ffd7d0; }
+</style>
+
+<div id="main">
+  <div id="diag" class="collapsed">
+    <div id="diag-head"><span id="diag-sum"></span><span id="diag-toggle" class="muted">展开 ▾</span></div>
+    <div id="diag-body"></div>
+  </div>
+  <div id="wrap">
+    <div id="code"></div>
+    <div id="side">
+      <div id="memline"></div>
+      <div id="graph">
+        <h3>调用图 <span class="muted">（点节点跳到该函数第一次执行）</span></h3>
+        <svg id="g"></svg>
+      </div>
+      <div id="state"></div>
+      <div id="af">
+        <h3>所有函数 <span class="muted">（各自最后一次执行时的状态，蓝框 = 当前在栈上）</span></h3>
+        <div id="af-body"></div>
+      </div>
+    </div>
+  </div>
+  <div id="io">
+    <div class="io-col">
+      <div class="io-h">程序输入 <span class="io-tip">scanf 要读的内容写这儿，改完点右边「用这个输入重跑」</span>
+        <button id="rerun" class="io-btn">⟳ 用这个输入重跑</button>
+      </div>
+      <textarea id="stdin" spellcheck="false" placeholder="比如：42"></textarea>
+    </div>
+    <div class="io-col">
+      <div class="io-h">程序输出</div>
+      <pre id="stdout"></pre>
+    </div>
+  </div>
+</div>
+<div id="bar">
+  <button id="play" title="空格 播放/暂停 · [ ] 调速度">▶ 播放</button>
+  <button id="prev">◀ 上一步</button>
+  <button id="next">下一步 ▶</button>
+  <button id="reset" title="回到第一步，并清空程序输入">⟲ 重置</button>
+  <input type="range" id="slider" min="0" value="0">
+  <span id="pos"></span>
+</div>
+<div id="flow"><div id="flow-inner"></div></div>
+
+<script>window.__TRACE__ = null; /* 扩展会把这一行替换成注入的 trace */</script>
+<script src="trace.js"></script>
+<script>
+const T = window.__TRACE__ || window.TRACE;
+
+// VS Code 面板里才有 postMessage；直接双击打开这个文件时没有，做空实现
+const vscodeApi = (typeof acquireVsCodeApi === 'function') ? acquireVsCodeApi() : null;
+
+function initIO() {
+  const ta = document.getElementById('stdin');
+  const pre = document.getElementById('stdout');
+  if (ta) {
+    ta.value = (T && T.stdinText) || '';
+    ta.addEventListener('change', () => {
+      if (vscodeApi) {
+        try { vscodeApi.postMessage({ command: 'saveStdin', text: ta.value }); } catch (e) {}
+      }
+    });
+  }
+  if (pre) {
+    const txt = T && T.programOutput;
+    pre.textContent = (txt && txt.length) ? txt : '（程序没有输出）';
+  }
+  const btn = document.getElementById('reset');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      pause();
+      goto(0);
+      if (ta) {
+        ta.value = '';
+        if (vscodeApi) {
+          try { vscodeApi.postMessage({ command: 'saveStdin', text: '' }); } catch (e) {}
+        }
+      }
+    });
+  }
+  const re = document.getElementById('rerun');
+  if (re) {
+    re.addEventListener('click', () => {
+      if (!vscodeApi) return;
+      try {
+        vscodeApi.postMessage({ command: 'rerun', text: ta ? ta.value : '' });
+      } catch (e) {}
+    });
+  }
+}
+if (!T) { document.body.innerHTML = '<p style="padding:20px">没有 trace 数据。先用 gdb 跑 trace.py 生成 trace.js，或从 VS Code 里运行命令。</p>'; }
+const steps = (T && T.steps) || [];
+const findings = (T && T.findings) || [];
+const hashStep = (location.hash.match(/step=(\d+)/) || [])[1]
+              || (location.search.match(/step=(\d+)/) || [])[1];
+let cur = hashStep ? Math.min(+hashStep, (steps.length || 1) - 1) : 0;
+
+const COLORS = ['#e06c75','#e5c07b','#98c379','#61afef','#c678dd','#56b6c2','#d19a66','#abb2bf'];
+function colorOf(addr) {
+  let h = 0, a = addr | 0;
+  while (a) { h = (h * 31 + (a & 0xff)) >>> 0; a >>>= 8; }
+  return COLORS[h % COLORS.length];
+}
+const esc = s => String(s == null ? '' : s)
+  .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+
+function fmtBytes(n) {
+  if (n == null) return '–';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10240 ? 1 : 0) + ' KB';
+  return (n / 1048576).toFixed(2) + ' MB';
+}
+
+// 一轮：把所有变量的地址登记成 名字路径，供指针识别别名
+function walk(v, path, map) {
+  if (!v) return;
+  if (v.addr != null && !map.has(v.addr)) map.set(v.addr, path);
+  if (v.kind === 'struct' && v.members) v.members.forEach(m => walk(m.v, path + '.' + m.name, map));
+  if (v.kind === 'array' && v.items) v.items.forEach((it, i) => walk(it, path + '[' + i + ']', map));
+}
+
+function renderVal(v, map, depth) {
+  if (!v) return '<span class="muted">?</span>';
+  if (depth > 4) return '<span class="muted">…</span>';
+
+  if (v.kind === 'scalar') return '<span class="vval">' + esc(v.value) + '</span>';
+
+  if (v.kind === 'ptr' || v.kind === 'ref') {
+    // 引用不显示地址，直接给出它绑定的值
+    let out = v.kind === 'ptr' ? '<span class="ptr">' + esc(v.value) + '</span>' : '';
+    if (v.kind === 'ref' && !v.target) {
+      return '<span class="muted">（引用还没绑定）</span>';
+    }
+    if (v.ptr && map.has(v.ptr)) {
+      const target = map.get(v.ptr);
+      out += '<span class="sw" style="background:' + colorOf(v.ptr) + '"></span>'
+           + '<span style="color:' + colorOf(v.ptr) + '"> → ' + esc(target) + '</span>';
+    } else if (v.string != null) {
+      out += ' <span class="vval">"' + esc(v.string) + '"</span>';
+    } else if (v.target) {
+      out += ' → ' + renderVal(v.target, map, depth + 1);
+    }
+    return out;
+  }
+
+  if (v.kind === 'array') {
+    if (v.string != null) {
+      const warn = v.unterminated ? ' <span style="color:#f48771">← 没有 \'\\0\'，不是合法字符串</span>' : '';
+      return '<span class="vval">"' + esc(v.string) + '"</span>'
+           + '<span class="muted"> ' + esc(v.type) + '</span>' + warn;
+    }
+    return arrTable(v, map, depth);
+  }
+
+  if (v.kind === 'struct') {
+    if (!v.members || !v.members.length) return '<span class="vval">' + esc(v.value || '{…}') + '</span>';
+    const body = v.members.map(m =>
+      '<div class="var"><span class="vname">' + esc(m.name) + '</span>'
+      + '<div class="vval">' + renderVal(m.v, map, depth + 1) + '</div></div>').join('');
+    return '<span class="muted">{</span><div class="kids">' + body + '</div><span class="muted">}</span>';
+  }
+
+  return '<span class="vval">' + esc(v.value) + '</span>';
+}
+
+// 类型着色：先看是不是指针/数组，再看结构体，最后才是基础类型
+function typeClass(t) {
+  const s = String(t || '');
+  if (s.indexOf('*') >= 0) return 'ty-ptr';
+  if (s.indexOf('[') >= 0) return 'ty-arr';
+  if (/\b(struct|union)\b/.test(s)) return 'ty-struct';
+  if (/\benum\b/.test(s)) return 'ty-enum';
+  if (/\b(void|char|short|int|long|float|double|_Bool|signed|unsigned)\b/.test(s)) return 'ty-basic';
+  return 'ty-other';
+}
+
+// 数组 → 表格：下标当表头、值在下面。二维再加行标题（左上角空一格）
+function arrTable(v, map, depth) {
+  const items = v.items || [];
+  const isNested = items.length && items[0] && items[0].kind === 'array';
+
+  if (isNested) {
+    const cols = (items[0].items || []).length;
+    let head = '<tr><th class="ah"></th>';
+    for (let j = 0; j < cols; j++) head += '<th>[' + j + ']</th>';
+    head += '</tr>';
+    const rows = items.map((row, i) => {
+      let r = '<tr><th class="ah">[' + i + ']</th>';
+      (row.items || []).forEach(cell => {
+        r += '<td>' + (cell && cell.kind === 'array'
+          ? arrTable(cell, map, depth + 1)
+          : renderVal(cell, map, depth + 1)) + '</td>';
+      });
+      return r + '</tr>';
+    }).join('');
+    return '<div class="arrwrap"><table class="arr2d">' + head + rows + '</table></div>';
+  }
+
+  let head = '<tr>', body = '<tr>';
+  items.forEach((it, i) => {
+    head += '<th>[' + i + ']</th>';
+    body += '<td>' + renderVal(it, map, depth + 1) + '</td>';
+  });
+  if ((v.count || 0) > items.length) {
+    head += '<th class="ah">…</th>';
+    body += '<td class="ah">…</td>';
+  }
+  return '<div class="arrwrap"><table class="arr2d">' + head + '</tr>' + body + '</tr></table></div>';
+}
+
+// 变量修改索引：key = 函数名|变量名，记录每次值发生变化是哪一步、哪个函数哪一行
+const CHANGE_INDEX = new Map();
+const LAST_SIG = new Map();
+
+function vsig(v) {
+  const parts = [String(v.value)];
+  if (v.string != null) parts.push('"' + v.string + '"');
+  if (v.items) parts.push(v.items.map(x => (x && x.value != null ? x.value : (x && x.kind) || '')).join(','));
+  if (v.members) parts.push(v.members.map(m => m.name + '=' + (m.v && m.v.value)).join(','));
+  if (v.target) parts.push('→' + (v.target.value != null ? v.target.value : ''));
+  return parts.join('|');
+}
+
+function buildChangeIndex() {
+  steps.forEach((s, i) => {
+    // 改动发生在哪 = 这一步正在执行的位置（栈顶帧），而不是变量所属的帧。
+    // 两者不同才有意义：main 的 arr 是 dateclean 通过指针改的。
+    const top = (s.frames || [])[0] || {};
+    (s.frames || []).forEach(fr => {
+      (fr.vars || []).forEach(v => {
+        const key = fr.func + '|' + v.name;
+        const sig = vsig(v);
+        if (!LAST_SIG.has(key)) { LAST_SIG.set(key, sig); return; }   // 第一次出现 = 初始化
+        if (LAST_SIG.get(key) === sig) return;
+        LAST_SIG.set(key, sig);
+        let arr = CHANGE_INDEX.get(key);
+        if (!arr) { arr = []; CHANGE_INDEX.set(key, arr); }
+        arr.push({
+          step: i,
+          func: top.func || fr.func,
+          line: top.line == null ? fr.line : top.line,
+          via: fr.func !== top.func ? fr.func : null,   // 通过指针/引用改的，标出变量属于谁
+        });
+      });
+    });
+  });
+}
+
+// 找第 cur 步之前（含）最近一次把该变量改掉的位置
+function lastChange(key, cur) {
+  const arr = CHANGE_INDEX.get(key);
+  if (!arr || !arr.length) return null;
+  let lo = 0, hi = arr.length - 1, best = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (arr[mid].step <= cur) { best = arr[mid]; lo = mid + 1; } else hi = mid - 1;
+  }
+  return best;
+}
+
+function renderVars(fr, step) {
+  const vars = fr.vars || [];
+  const map = new Map();
+  vars.forEach(v => walk(v, v.name, map));
+  if (!vars.length) return '<div class="empty">（无局部变量 / 非用户代码）</div>';
+  return vars.map(v => {
+    let chg = '';
+    if (step != null) {
+      const c = lastChange(fr.func + '|' + v.name, step);
+      if (c) {
+        // 谁在哪一行把它改成现在这样：可能是本函数，也可能是通过指针改它的别的函数
+        const who = c.via || c.func;
+        chg = '<span class="vchg" title="最近一次改动发生在第 ' + (c.step + 1) + ' 步">← '
+          + esc(who) + ' L' + (c.line == null ? '?' : c.line) + '</span>';
+      }
+    }
+    return '<div class="var"><span class="vtype ' + typeClass(v.type) + '">' + esc(v.type) + '</span>'
+      + '<span class="vname">' + esc(v.name) + '</span>'
+      + '<span class="vbytes">' + (v.bytes ? fmtBytes(v.bytes) : '') + '</span>'
+      + chg
+      + '<div class="vval">' + renderVal(v, map, 0) + '</div></div>';
+  }).join('');
+}
+
+function renderFrame(fr, idx, step) {
+  const head = '<div class="frame' + (idx === 0 ? ' top' : '') + '">'
+    + '<span class="fname">' + esc(fr.func) + '</span>'
+    + '<span class="fline">' + esc(fr.file || '') + ':' + (fr.line == null ? '–' : fr.line) + '</span>'
+    + (fr.bytes ? '<span class="fbytes">' + fmtBytes(fr.bytes) + '</span>' : '');
+  return head + renderVars(fr, step) + '</div>';
+}
+
+// 所有函数各一张卡：取它最后一次出现时的帧（静态，只在初始化时算一次）
+function renderAllFuncs() {
+  const map = new Map();
+  steps.forEach(s => {
+    (s.frames || []).forEach(f => {
+      if (!isUserFrame(f)) return;
+      let e = map.get(f.func);
+      if (!e) { e = { name: f.func, frame: f, count: 0 }; map.set(f.func, e); }
+      e.frame = f;
+      e.count++;
+    });
+  });
+  if (!map.size) {
+    document.getElementById('af').style.display = 'none';
+    return;
+  }
+  document.getElementById('af-body').innerHTML = [...map.values()].map(x =>
+    '<div class="frame afcard" data-func="' + esc(x.name) + '">'
+    + '<span class="fname">' + esc(x.name) + '</span>'
+    + '<span class="fline">执行 ' + x.count + ' 步</span>'
+    + '<span class="fbytes">L' + (x.frame.line == null ? '–' : x.frame.line) + '</span>'
+    + renderVars(x.frame) + '</div>').join('');
+}
+
+// 当前在栈上的函数高亮（每步只切 class，不重建卡片）
+function renderAllFuncsHighlight(frames) {
+  const hot = new Set((frames || []).map(f => f.func));
+  document.querySelectorAll('#af-body .afcard').forEach(el => {
+    el.classList.toggle('top', hot.has(el.dataset.func));
+  });
+}
+
+// 每条 finding 落在哪一步：动态检测带 step，静态检测按行找首次执行
+function stepOf(f) {
+  if (f.step != null && f.step >= 0 && f.step < steps.length) return f.step;
+  const i = steps.findIndex(s => s.line === f.line);
+  return i;
+}
+
+function renderDiag() {
+  const box = document.getElementById('diag');
+  const sum = document.getElementById('diag-sum');
+  const body = document.getElementById('diag-body');
+  const errors = findings.filter(f => f.severity === 'error').length;
+
+  if (!findings.length) {
+    box.classList.add('ok', 'collapsed');
+    sum.innerHTML = '✓ 没有检测到常见 C 错误（越界 / 字符串无结束符 / 空指针 / 悬空返回 / 双重 free / 内存泄漏）';
+    body.innerHTML = '';
+    return;
+  }
+
+  sum.innerHTML = '⚠ 检测到 <b>' + findings.length + '</b> 个问题'
+    + (errors ? '（其中 ' + errors + ' 个是会导致崩溃或未定义行为的错误）' : '');
+  // 有问题时默认展开，直接看到错的在哪、怎么改
+  box.classList.remove('collapsed');
+  document.getElementById('diag-toggle').textContent = '收起 ▴';
+  body.innerHTML = findings.map((f, i) => {
+    const s = stepOf(f);
+    return '<div class="fd ' + (f.severity === 'warn' ? 'warn' : '') + '" data-i="' + i + '">'
+      + '<div class="fd-h">'
+      + '<span class="badge">' + (f.severity === 'error' ? '错误' : '提示') + '</span>'
+      + '<span class="fd-t">' + esc(f.title) + '</span>'
+      + '<span class="fd-line">第 ' + (f.line || '?') + ' 行'
+      + (s >= 0 ? ' · 跳到第 ' + (s + 1) + ' 步' : '') + '</span>'
+      + '<button class="fd-x" data-dismiss="' + i + '" title="不再显示这一条">×</button>'
+      + '</div>'
+      + '<div class="fd-d">' + esc(f.detail) + '</div>'
+      + (f.fix ? '<div class="fd-f"><b>怎么改</b>\n' + esc(f.fix) + '</div>' : '')
+      + '</div>';
+  }).join('');
+
+  // 每条后面的 × —— 点了就把它从列表里拿掉，并更新顶部的计数
+  body.querySelectorAll('.fd-x').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const idx = +btn.getAttribute('data-dismiss');
+      if (!isNaN(idx)) dismissFinding(idx);
+    });
+  });
+}
+
+// 关掉某条诊断：从 findings 里删掉，重绘诊断栏
+function dismissFinding(idx) {
+  if (idx < 0 || idx >= findings.length) return;
+  findings.splice(idx, 1);
+  renderDiag();
+}
+
+// ── 调用图 ───────────────────────────────────────────────────
+// 数据直接来自 trace：某一步的 frames 是从栈顶往下的调用链，反转即 main→…→当前函数
+const GV = { NW: 122, NH: 38, GAP_X: 26, ROW_H: 84, PAD: 14 };
+const SEP = '|';                 // 函数名里不会出现，用作边 key 的分隔符
+
+// C++ 的函数名能长到离谱（std::__cxx11::basic_string<char, ...>::basic_string），
+// 调用图里挤成一坨。去掉模板参数和形参表，只留最后两段
+function shortFunc(name) {
+  let s = String(name || '');
+  let prev;
+  do { prev = s; s = s.replace(/<[^<>]*>/g, ''); } while (s !== prev);
+  s = s.replace(/\(.*\)$/, '');
+  const parts = s.split('::').filter(Boolean);
+  if (parts.length > 2) s = parts.slice(-2).join('::');
+  if (s.length > 18) s = s.slice(0, 17) + '…';
+  return s || String(name).slice(0, 18);
+}
+
+// 只画用户代码里的函数（库里的 std:: 帧不画，否则几十个节点糊成一片）
+function isUserFrame(f) {
+  return f && f.file && f.user !== false;
+}
+
+function buildGraph() {
+  const nodes = new Map(), edges = new Map();
+  steps.forEach((s, i) => {
+    const fs = (s.frames || []).filter(isUserFrame).reverse();   // 栈底 → 栈顶
+    fs.forEach((f, k) => {
+      let n = nodes.get(f.func);
+      if (!n) { n = { name: f.func, depth: k, first: i, visits: 0 }; nodes.set(f.func, n); }
+      n.visits++;
+      if (k < n.depth) n.depth = k;
+      if (k > 0) {
+        const key = fs[k - 1].func + SEP + f.func;
+        const e = edges.get(key) || { from: fs[k - 1].func, to: f.func, count: 0 };
+        e.count++; edges.set(key, e);
+      }
+    });
+  });
+  if (!nodes.size) return false;
+
+  const rows = {};
+  nodes.forEach(n => { (rows[n.depth] = rows[n.depth] || []).push(n); });
+  const depths = Object.keys(rows).map(Number).sort((a, b) => a - b);
+  const maxRow = Math.max(...depths.map(d => rows[d].length));
+  // 节点宽度按实际要显示的最长名字算，别让文字溢出到隔壁
+  const maxLabel = Math.max(...[...nodes.values()].map(n => shortFunc(n.name).length));
+  const NW = Math.min(220, Math.max(112, maxLabel * 7.4 + 26));
+  // 同一层最多排 4 个，多出来的换行——否则十几个函数排成一条 2000px 的长带
+  const PER_ROW = 4;
+  const W = Math.max(340, Math.min(maxRow, PER_ROW) * (NW + GV.GAP_X) - GV.GAP_X + GV.PAD * 2);
+
+  let yCursor = GV.PAD;
+  depths.forEach(d => {
+    const arr = rows[d];
+    for (let r = 0; r * PER_ROW < arr.length; r++) {
+      const slice = arr.slice(r * PER_ROW, (r + 1) * PER_ROW);
+      const totalW = slice.length * (NW + GV.GAP_X) - GV.GAP_X;
+      slice.forEach((n, i) => {
+        n.x = (W - totalW) / 2 + i * (NW + GV.GAP_X);
+        n.y = yCursor;
+      });
+      yCursor += GV.NH + 24;
+    }
+    yCursor += 14;   // 层与层之间再多留一点
+  });
+  const H = yCursor + GV.PAD;
+
+  let edgeSvg = '';
+  edges.forEach(e => {
+    const a = nodes.get(e.from), b = nodes.get(e.to);
+    if (!a || !b) return;
+    const key = esc(e.from + SEP + e.to);
+    if (e.from === e.to) {
+      // 递归：从节点右侧绕一圈回来
+      const cx = a.x + NW, cy = a.y + GV.NH / 2;
+      edgeSvg += '<path class="gedge" data-e="' + key + '" '
+        + 'd="M' + cx + ' ' + (cy - 7) + ' C' + (cx + 46) + ' ' + (cy - 24) + ' '
+        + (cx + 46) + ' ' + (cy + 24) + ' ' + cx + ' ' + (cy + 7) + '" '
+        + 'fill="none" marker-end="url(#arw)"/>';
+      return;
+    }
+    const x1 = a.x + NW / 2, y1 = a.y + GV.NH;
+    const x2 = b.x + NW / 2, y2 = b.y;
+    const my = (y1 + y2) / 2;
+    edgeSvg += '<path class="gedge" data-e="' + key + '" '
+      + 'd="M' + x1 + ' ' + y1 + ' C' + x1 + ' ' + my + ' ' + x2 + ' ' + my + ' ' + x2 + ' ' + y2 + '" '
+      + 'fill="none" marker-end="url(#arw)"/>';
+  });
+
+  let nodeSvg = '';
+  nodes.forEach(n => {
+    const label = shortFunc(n.name);
+    nodeSvg += '<g class="gnode" data-func="' + esc(n.name) + '" data-step="' + n.first + '">'
+      + '<title>' + esc(n.name) + '</title>'
+      + '<rect x="' + n.x + '" y="' + n.y + '" width="' + NW + '" height="' + GV.NH + '" rx="6"/>'
+      + '<text class="gname" x="' + (n.x + NW / 2) + '" y="' + (n.y + 16) + '" text-anchor="middle">'
+      + esc(label) + '</text>'
+      + '<text class="gsub" x="' + (n.x + NW / 2) + '" y="' + (n.y + 30) + '" text-anchor="middle">'
+      + n.visits + ' 步</text></g>';
+  });
+
+  const svg = document.getElementById('g');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+  svg.setAttribute('height', String(H));
+  svg.innerHTML = '<defs><marker id="arw" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6"'
+    + ' markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 z" fill="#666"/></marker></defs>'
+    + edgeSvg + nodeSvg;
+  return true;
+}
+
+function renderGraph() {
+  const chain = ((steps[cur] && steps[cur].frames) || [])
+    .filter(f => f && f.file).reverse();               // 栈底 → 栈顶
+  const hotN = new Set(chain.map(f => f.func));
+  const hotE = new Set();
+  for (let k = 1; k < chain.length; k++) hotE.add(chain[k - 1].func + SEP + chain[k].func);
+  document.querySelectorAll('#g .gnode').forEach(el => {
+    el.classList.toggle('active', hotN.has(el.dataset.func));
+  });
+  document.querySelectorAll('#g .gedge').forEach(el => {
+    el.classList.toggle('hot', hotE.has(el.dataset.e));
+  });
+}
+
+// ── 函数内部流程图（双击调用图节点打开）────────────────────────
+const flowBox = document.getElementById('flow');
+const flowInner = document.getElementById('flow-inner');
+
+function lineText(n) {
+  const src = (T && T.source) || '';
+  const line = String(src).split('\n')[n - 1] || '';
+  return line.trim().slice(0, 70);
+}
+
+function openFlow(fn) {
+  const seen = new Map(), rows = [];
+  steps.forEach((s, i) => {
+    const top = (s.frames || []).find(isUserFrame);
+    if (!top || top.func !== fn || top.line == null) return;
+    let r = seen.get(top.line);
+    if (!r) { r = { line: top.line, first: i, count: 0 }; seen.set(top.line, r); rows.push(r); }
+    r.count++;
+  });
+  rows.sort((a, b) => a.first - b.first);
+
+  const total = rows.reduce((n, r) => n + r.count, 0);
+  let h = '<div class="flow-head"><span class="flow-title">' + esc(fn) + '()</span>'
+    + '<span class="muted">' + rows.length + ' 行 · 执行 ' + total + ' 步</span>'
+    + '<button id="flow-x" title="关闭 (Esc)">×</button></div>';
+  rows.forEach((r, k) => {
+    h += (k ? '<div class="fl-arrow">↓</div>' : '')
+      + '<div class="fl-node" data-step="' + r.first + '">'
+      + '<span class="fl-ln">L' + r.line + '</span>'
+      + '<span class="fl-code">' + esc(lineText(r.line)) + '</span>'
+      + '<span class="fl-cnt">×' + r.count + '</span></div>';
+  });
+  flowInner.innerHTML = h;
+  flowBox.classList.add('on');
+
+  flowInner.querySelector('#flow-x').onclick = closeFlow;
+  flowInner.querySelectorAll('.fl-node').forEach(el => {
+    el.onclick = () => { pause(); closeFlow(); goto(+el.dataset.step); };
+  });
+}
+
+function closeFlow() {
+  flowBox.classList.remove('on');
+}
+
+flowBox.addEventListener('click', e => { if (e.target === flowBox) closeFlow(); });
+
+function render() {
+  const s = steps[cur];
+  if (!s) { document.getElementById('state').textContent = '没有 trace 数据'; return; }
+
+  // 源码高亮；有问题的行标红
+  const badLines = new Set(findings.map(f => f.line));
+  const lines = (T.source || '').split('\n');
+  document.getElementById('code').innerHTML = lines.map((ln, i) =>
+    '<div class="ln' + (i + 1 === s.line ? ' cur' : (badLines.has(i + 1) ? ' bad' : '')) + '" data-line="' + (i + 1) + '">'
+    + '<span class="num">' + (i + 1) + '</span>' + esc(ln) + '</div>').join('');
+  const curEl = document.querySelector('.ln.cur');
+  if (curEl) curEl.scrollIntoView({ block: 'center' });
+
+  // 本步相关的问题，挂在状态区最上面
+  const here = findings.filter(f => stepOf(f) === cur);
+  const hereHtml = here.length
+    ? '<div id="here"><b>本步有 ' + here.length + ' 个问题：</b>'
+      + here.map(f => esc(f.title) + '（第 ' + f.line + ' 行）').join('；')
+      + ' <span class="muted">— 详见上方诊断栏</span></div>'
+    : '';
+
+  document.getElementById('state').innerHTML = hereHtml
+    + '<h3>调用栈（顶帧在上）· ' + esc(s.func) + ' @ ' + (s.line == null ? '–' : s.line) + '</h3>'
+    + (s.frames || []).filter(isUserFrame).map((fr, i) => renderFrame(fr, i, cur)).join('');
+
+  document.getElementById('pos').textContent = '第 ' + (cur + 1) + ' / ' + steps.length + ' 步';
+  document.getElementById('slider').value = cur;
+
+  const m = s.mem || {};
+  const memEl = document.getElementById('memline');
+  if (m.vars == null && m.stack == null) {
+    memEl.innerHTML = '<span class="warn">该 trace 没有内存数据 —— 重新运行一次</span>';
+  } else {
+    memEl.innerHTML = '内存 · 变量 <b>' + fmtBytes(m.vars) + '</b>'
+      + '<span class="muted"> · 栈深 </span><b>' + fmtBytes(m.stack) + '</b>';
+  }
+
+  renderGraph();
+  renderAllFuncsHighlight(s.frames);
+}
+
+function goto(i) {
+  cur = Math.max(0, Math.min(steps.length - 1, i));
+  render();
+}
+
+// ── 播放 / 暂停 ──────────────────────────────────────────────
+const btnPlay = document.getElementById('play');
+let timer = null;
+let speed = 550;            // 每步毫秒数，[ ] 调
+
+function play() {
+  if (timer) return;
+  if (cur >= steps.length - 1) goto(0);      // 已经播到底：从头再来
+  btnPlay.textContent = '⏸ 暂停';
+  btnPlay.classList.add('on');
+  timer = setInterval(() => {
+    if (cur >= steps.length - 1) { pause(); return; }
+    goto(cur + 1);
+  }, speed);
+}
+
+function pause() {
+  if (timer) { clearInterval(timer); timer = null; }
+  btnPlay.textContent = '▶ 播放';
+  btnPlay.classList.remove('on');
+}
+
+function setSpeed(ms) {
+  speed = Math.max(150, Math.min(2000, ms));
+  btnPlay.title = '空格 播放/暂停 · [ ] 调速度（当前 ' + speed + 'ms/步）';
+  if (timer) { pause(); play(); }            // 播放中改速度立即生效
+}
+
+btnPlay.onclick = () => (timer ? pause() : play());
+setSpeed(speed);
+
+document.getElementById('prev').onclick = () => { pause(); goto(cur - 1); };
+document.getElementById('next').onclick = () => { pause(); goto(cur + 1); };
+document.getElementById('slider').max = Math.max(0, steps.length - 1);
+document.getElementById('slider').oninput = e => { pause(); goto(+e.target.value); };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { closeFlow(); return; }
+  if (e.key === ' ') { e.preventDefault(); timer ? pause() : play(); return; }
+  if (e.key === '[') { setSpeed(speed + 150); return; }
+  if (e.key === ']') { setSpeed(speed - 150); return; }
+  if (e.key === 'ArrowLeft') { pause(); goto(cur - 1); }
+  if (e.key === 'ArrowRight') { pause(); goto(cur + 1); }
+});
+// 点源码行 → 跳到该行第一次被执行的步
+document.getElementById('code').addEventListener('click', e => {
+  const el = e.target.closest('.ln');
+  if (!el) return;
+  const line = +el.dataset.line;
+  const i = steps.findIndex(s => s.line === line);
+  if (i >= 0) { pause(); goto(i); }
+});
+
+// 诊断栏：点标题展开/收起，点单条跳步
+document.getElementById('diag-head').onclick = () => {
+  const box = document.getElementById('diag');
+  box.classList.toggle('collapsed');
+  document.getElementById('diag-toggle').textContent =
+    box.classList.contains('collapsed') ? '展开 ▾' : '收起 ▴';
+};
+document.getElementById('diag-body').addEventListener('click', e => {
+  const fd = e.target.closest('.fd');
+  if (!fd) return;
+  const onHead = !!e.target.closest('.fd-h');
+  fd.classList.toggle('open');
+  if (onHead) {
+    const s = stepOf(findings[+fd.dataset.i]);
+    if (s >= 0) { pause(); goto(s); }
+  }
+});
+
+// 调用图：单击跳步，双击打开该函数内部流程图
+// 不依赖 SVG 上的 dblclick 事件（Chrome 对 SVG 子元素的 dblclick 不可靠），自己按两次点击判定
+let gClickTimer = null;
+let lastGClick = { t: 0, fn: null };
+
+document.addEventListener('click', e => {
+  const g = e.target && e.target.closest ? e.target.closest('.gnode') : null;
+  if (!g) return;
+  const fn = g.dataset.func;
+  const step = +g.dataset.step;
+  const now = Date.now();
+  if (lastGClick.fn === fn && now - lastGClick.t < 420) {     // 第二击 → 双击
+    lastGClick = { t: 0, fn: null };
+    clearTimeout(gClickTimer);
+    openFlow(fn);
+    return;
+  }
+  lastGClick = { t: now, fn: fn };
+  clearTimeout(gClickTimer);
+  gClickTimer = setTimeout(() => {
+    if (lastGClick.fn !== fn) return;                          // 期间被双击吃掉了
+    pause();
+    goto(step);
+  }, 300);
+});
+
+if (!buildGraph()) document.getElementById('graph').style.display = 'none';
+try {
+  renderAllFuncs();
+  renderDiag();
+  buildChangeIndex();
+  initIO();
+  render();
+} catch (err) {
+  document.getElementById('memline').textContent = 'INIT_ERR: ' + err.message + ' @' + (err.stack || '').split('\n')[1];
+}
+
+// 双击调用图上的函数 → 弹出该函数内部的执行流程（行序列 + 每行执行次数）
+// 单击跳步 / 双击弹窗由上面的 click 处理器按两次点击的间隔判定，不依赖 SVG 的 dblclick
+</script>
+</html>

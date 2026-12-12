@@ -1,0 +1,101 @@
+{
+  "name": "c-tutor",
+  "displayName": "C/C++代码可视化",
+  "description": "在 VS Code 里逐行看 C/C++ 程序怎么跑：源码高亮、调用栈、变量/指针/数组/结构体实时可视化，自动检测数组越界、野指针、内存泄漏等问题，还能画出函数调用图",
+  "version": "0.2.8",
+  "publisher": "local",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Visualization",
+    "Education",
+    "Debuggers"
+  ],
+  "keywords": [
+    "c",
+    "cpp",
+    "tutor",
+    "visualize",
+    "debug",
+    "教学",
+    "可视化"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/loekrt/c-tutor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/loekrt/c-tutor/issues"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onCommand:c-tutor.visualize"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "c-tutor.visualize",
+        "title": "可视化执行当前文件",
+        "category": "C/C++代码可视化",
+        "icon": "$(run-all)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "c-tutor.visualize",
+          "when": "resourceExtname =~ /\\.(c|cpp|cc|cxx)$/",
+          "group": "navigation@1"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "c-tutor.visualize",
+          "when": "resourceExtname =~ /\\.(c|cpp|cc|cxx)$/",
+          "group": "navigation@1"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "c-tutor.visualize",
+          "when": "resourceExtname =~ /\\.(c|cpp|cc|cxx)$/"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "C/C++代码可视化",
+      "properties": {
+        "c-tutor.gccPath": {
+          "type": "string",
+          "default": "",
+          "description": "gcc 的完整路径。留空则自动从 PATH 和常见安装目录（MSYS2 / MinGW-w64）查找"
+        },
+        "c-tutor.gxxPath": {
+          "type": "string",
+          "default": "",
+          "description": "g++ 的完整路径。留空则自动查找"
+        },
+        "c-tutor.gdbPath": {
+          "type": "string",
+          "default": "",
+          "description": "gdb 的完整路径，必须带 Python 支持。留空则自动查找"
+        },
+        "c-tutor.maxSteps": {
+          "type": "number",
+          "default": 2000,
+          "minimum": 100,
+          "maximum": 100000,
+          "description": "最多录制多少步。程序循环多时调大，但步数越多录制越慢、面板越吃内存"
+        }
+      }
+    }
+  },
+  "__metadata": {
+    "installedTimestamp": 1797062415035,
+    "targetPlatform": "undefined",
+    "size": 157337
+  },
+  "homepage": "https://github.com/loekrt/c-tutor#readme"
+}

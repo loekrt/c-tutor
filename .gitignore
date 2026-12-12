@@ -1,0 +1,25 @@
+# 依赖与产物
+node_modules/
+*.vsix
+
+# 录制产物（每个源文件旁边都会生成一个 .c-tutor 目录）
+.c-tutor/
+*.trace.json
+trace.js
+*.webview.js
+
+# 编译产物
+*.exe
+*.o
+*.obj
+
+# 临时文件
+_vsix/
+*.log
+
+# 本地自测用例，不发布
+tests/
+
+# 临时脚本
+_relid.txt
+_upload.txt
